@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS pedidos (
     pedido_id TEXT PRIMARY KEY,
     criado_em TEXT NOT NULL,
     texto TEXT NOT NULL,
-    situacao TEXT NOT NULL
+    situacao TEXT NOT NULL,
+    pendencia TEXT
 );
 CREATE TABLE IF NOT EXISTS trilha (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,15 +58,23 @@ def criar_pedido(pedido_id: str, texto: str) -> None:
         )
 
 
-def atualizar_situacao(pedido_id: str, situacao: str) -> None:
+def atualizar_pedido(pedido_id: str, situacao: str, pendencia: dict[str, Any] | None) -> None:
+    """Grava a situação e a pendência atual, que precisa sobreviver a um reinício."""
     with _conectar() as conexao:
-        conexao.execute("UPDATE pedidos SET situacao = ? WHERE pedido_id = ?", (situacao, pedido_id))
+        conexao.execute(
+            "UPDATE pedidos SET situacao = ?, pendencia = ? WHERE pedido_id = ?",
+            (situacao, json.dumps(pendencia, ensure_ascii=False) if pendencia else None, pedido_id),
+        )
 
 
 def obter_pedido(pedido_id: str) -> dict[str, Any] | None:
     with _conectar() as conexao:
         linha = conexao.execute("SELECT * FROM pedidos WHERE pedido_id = ?", (pedido_id,)).fetchone()
-    return dict(linha) if linha else None
+    if linha is None:
+        return None
+    pedido = dict(linha)
+    pedido["pendencia"] = json.loads(pedido["pendencia"]) if pedido["pendencia"] else None
+    return pedido
 
 
 def registrar(pedido_id: str, etapa: str, detalhe: Any) -> None:

@@ -45,6 +45,11 @@ async def _chamar(ferramenta: str, argumentos: dict[str, Any]) -> dict[str, Any]
     raise ErroDiretorio(f"{ferramenta}: diretório sem resposta após {TENTATIVAS} tentativas") from ultimo_erro
 
 
+async def listar_times() -> dict[str, Any]:
+    """Times com id, nome e gestor."""
+    return await _chamar("listar_times", {})
+
+
 async def listar_cargos() -> dict[str, Any]:
     """Cargos (id e nome) e níveis válidos."""
     return await _chamar("listar_cargos", {})

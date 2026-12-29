@@ -155,6 +155,9 @@ async def _conferir_admissao(
         cargo_id = leitura.get("cargo_id")
         if cargo_id in nomes and _mesmo_cargo(cargo_citado, nomes[cargo_id]):
             pedido["cargo"] = cargo_id
+        elif not pedido["cargo"] and any(_mesmo_cargo(cargo_citado, nome) for nome in nomes.values()):
+            # O trecho é um cargo do catálogo; só o id escolhido pelo modelo não bate com ele.
+            problemas["cargo"] = f'Não consegui confirmar o cargo "{cargo_citado}". Qual é o cargo?'
         elif not pedido["cargo"]:
             problemas["cargo"] = f'O cargo "{cargo_citado}" não está no catálogo.'
 

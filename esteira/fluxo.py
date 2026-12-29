@@ -11,6 +11,7 @@ time, gestor e e-mail de quem sai, e esteira/politica.py decide os acessos.
 """
 
 import asyncio
+import re
 from typing import Any
 
 from google.adk.agents.context import Context
@@ -150,9 +151,10 @@ async def _conferir_admissao(
     catalogo = ctx.state["catalogo"]
     cargo_citado = citado("cargo_citado")
     if cargo_citado:
-        ids = {c["id"] for c in catalogo["cargos"]}
-        if leitura.get("cargo_id") in ids:
-            pedido["cargo"] = leitura["cargo_id"]
+        nomes = {c["id"]: c["nome"] for c in catalogo["cargos"]}
+        cargo_id = leitura.get("cargo_id")
+        if cargo_id in nomes and _mesmo_cargo(cargo_citado, nomes[cargo_id]):
+            pedido["cargo"] = cargo_id
         elif not pedido["cargo"]:
             problemas["cargo"] = f'O cargo "{cargo_citado}" não está no catálogo.'
 
@@ -163,6 +165,19 @@ async def _conferir_admissao(
             pedido["nivel"] = nivel
         elif not pedido["nivel"]:
             problemas["nivel"] = f'O nível "{nivel_citado}" não existe.'
+
+
+def _mesmo_cargo(citado: str, nome_no_catalogo: str) -> bool:
+    """O trecho do RH é o nome do catálogo, palavra por palavra.
+
+    Só a flexão de gênero no fim da palavra é aceita ("engenheira" e
+    "engenheiro"), para o id escolhido pelo modelo não valer por outro cargo.
+    """
+
+    def radicais(texto: str) -> list[str]:
+        return [re.sub(r"[oa]$", "", palavra) for palavra in re.findall(r"[a-z0-9]+", normalizar(texto))]
+
+    return radicais(citado) == radicais(nome_no_catalogo)
 
 
 async def _montar_pergunta(ctx: Context, pedido: dict[str, Any], problemas: dict[str, str]) -> str | None:

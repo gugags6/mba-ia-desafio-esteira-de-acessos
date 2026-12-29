@@ -33,6 +33,16 @@ flowchart TD
 
 ### Os nós e o agente
 
+Os nós de sistema não têm uma função própria cada um: `no_criar(sistema)` e `no_revogar(sistema)`, em [esteira/fluxo.py](esteira/fluxo.py), montam um nó por sistema de `SISTEMAS` e dão o nome a ele. É daí que saem `criar_email`, `criar_github`, `criar_chat`, `criar_nuvem` e os quatro `revogar_<sistema>`:
+
+```python
+    return node(executar, name=f"criar_{sistema}")
+```
+
+```python
+    return node(executar, name=f"revogar_{sistema}")
+```
+
 | Nó | O que faz | Por que assim |
 |---|---|---|
 | `preparar_leitura` | Na primeira vez grava o texto do RH em `state["dialogo"]`. Busca o catálogo de cargos no MCP (`listar_cargos`) e monta a mensagem com `<catalogo_de_cargos>` e a conversa inteira entre `<conversa>` e `</conversa>`, incluindo as perguntas já feitas. | O leitor roda com `include_contents="none"`, então tudo o que ele precisa vai nesta mensagem, sem o histórico interno do workflow. O catálogo vem do diretório, não do código. |
@@ -41,19 +51,19 @@ flowchart TD
 | `perguntar_rh` | Devolve `RequestInput` com a pergunta e `payload={"tipo": "dado_faltante"}`. | `rerun_on_resume=False`: a resposta do RH vira a saída do nó, sem rodá-lo de novo. |
 | `anotar_resposta` | Acrescenta a pergunta e a resposta ao `dialogo` e volta para `preparar_leitura`. | O leitor relê a conversa inteira, e a fala mais recente do RH prevalece sobre o que ela corrige. |
 | `abrir_admissao` | Abre os cinco ramos da admissão. | É o ponto de partida dos ramos paralelos. |
-| `criar_email` | Cria a conta: `POST`, com 201 ou 409 contando como sucesso. | O 409 é a prova de que uma tentativa anterior já criou. |
-| `criar_github` | Adiciona aos times comuns por `PUT`. | O `PUT` já é repetível no sistema. |
-| `criar_chat` | Antes de cada `POST`, consulta os membros do canal e só adiciona se a pessoa não estiver lá. O `POST` leva a `Idempotency-Key` fixa `{pedido_id}:{canal}:{email}`. | O chat duplica a cada `POST`. A consulta cobre a pessoa que já está no canal por outro pedido, e a chave fixa faz uma repetição dentro do pedido devolver o registro anterior. |
-| `criar_nuvem` | Antes de cada `POST`, consulta `GET /nuvem/papeis?email=` e só cria se o papel não estiver lá. | A nuvem não tem chave de idempotência e grava mesmo quando responde 504. |
+| `criar_email` (`no_criar`) | Cria a conta: `POST`, com 201 ou 409 contando como sucesso. | O 409 é a prova de que uma tentativa anterior já criou. |
+| `criar_github` (`no_criar`) | Adiciona aos times comuns por `PUT`. | O `PUT` já é repetível no sistema. |
+| `criar_chat` (`no_criar`) | Antes de cada `POST`, consulta os membros do canal e só adiciona se a pessoa não estiver lá. O `POST` leva a `Idempotency-Key` fixa `{pedido_id}:{canal}:{email}`. | O chat duplica a cada `POST`. A consulta cobre a pessoa que já está no canal por outro pedido, e a chave fixa faz uma repetição dentro do pedido devolver o registro anterior. |
+| `criar_nuvem` (`no_criar`) | Antes de cada `POST`, consulta `GET /nuvem/papeis?email=` e só cria se o papel não estiver lá. | A nuvem não tem chave de idempotência e grava mesmo quando responde 504. |
 | `pedir_aprovacao` | Se há sensíveis, devolve `RequestInput` com o gestor do time e os acessos pendentes. Se não há, devolve `{"aprovado": False}` sem pausar. | A pausa trava só este ramo, então os não sensíveis seguem. Sem sensível o ramo precisa terminar, senão a junção espera para sempre. `rerun_on_resume=False`. |
 | `criar_sensiveis` | Só age se a resposta tiver `aprovado` exatamente `True`, e atende os sistemas em paralelo com `asyncio.gather`. | A recusa termina o ramo sem erro e o pedido conclui sem os sensíveis. |
 | `juntar_admissao` | `JoinNode` que espera os quatro sistemas e `criar_sensiveis`. | Garante que o pedido só conclui com todos os ramos terminados. |
 | `concluir_admissao` | Marca `state["concluido"]` e registra o fim na trilha. | A API só considera `concluido` se este nó rodou. |
 | `abrir_desligamento` | Abre os quatro ramos da revogação. | Mesmo desenho paralelo da admissão. |
-| `revogar_email` | Consulta, remove a conta e consulta de novo. | Só termina quando a consulta confirma a ausência. |
-| `revogar_github` | Faz o mesmo para todos os times citados em qualquer bloco da política (`recursos_da_politica`). | Cobre também os times sensíveis e os de outros perfis. |
-| `revogar_chat` | Faz o mesmo para todos os canais citados na política. | Idem. |
-| `revogar_nuvem` | Remove por id tudo o que `GET /nuvem/papeis?email=` devolve para o e-mail exato e repete até a lista vir vazia. | Pega qualquer papel, inclusive o sensível, sem depender de saber quais a pessoa tinha. |
+| `revogar_email` (`no_revogar`) | Consulta, remove a conta e consulta de novo. | Só termina quando a consulta confirma a ausência. |
+| `revogar_github` (`no_revogar`) | Faz o mesmo para todos os times citados em qualquer bloco da política (`recursos_da_politica`). | Cobre também os times sensíveis e os de outros perfis. |
+| `revogar_chat` (`no_revogar`) | Faz o mesmo para todos os canais citados na política. | Idem. |
+| `revogar_nuvem` (`no_revogar`) | Remove por id tudo o que `GET /nuvem/papeis?email=` devolve para o e-mail exato e repete até a lista vir vazia. | Pega qualquer papel, inclusive o sensível, sem depender de saber quais a pessoa tinha. |
 | `juntar_desligamento` | `JoinNode` dos quatro ramos de revogação. | Idem à admissão. |
 | `concluir_desligamento` | Marca `state["concluido"]` e registra o fim. | Idem. |
 

@@ -6,11 +6,13 @@ jeito que não duplica. Outro 4xx é defeito nosso e falha na hora.
 
 - E-mail: POST; 201 ou 409 é sucesso.
 - GitHub: PUT, que já é repetível.
-- Chat: POST com Idempotency-Key fixa {pedido_id}:{canal}:{email}.
+- Chat: GET dos membros antes de cada POST; só cria se a pessoa não estiver no
+  canal, e o POST leva a Idempotency-Key fixa {pedido_id}:{canal}:{email}.
 - Nuvem: GET ?email= antes de cada POST; só cria se o papel não estiver lá.
 
 A revogação consulta, remove se existir e consulta de novo, e só termina
-quando a consulta confirma a ausência.
+quando a consulta confirma a ausência: não tem limite de tentativas, porque
+desistir deixaria acesso ativo de quem saiu. A criação para em MAX_TENTATIVAS.
 """
 
 import asyncio
@@ -38,7 +40,9 @@ class _Incerto(Exception):
 
 
 def _espera(tentativa: int) -> float:
-    return min(ESPERA_INICIAL_S * 2 ** (tentativa - 1), ESPERA_MAXIMA_S)
+    # O expoente para em 10 (0,3 s × 1024 já passa do teto): sem isso, a revogação,
+    # que não tem limite de tentativas, estouraria o float.
+    return min(ESPERA_INICIAL_S * 2 ** min(tentativa - 1, 10), ESPERA_MAXIMA_S)
 
 
 def _corpo(resposta: httpx.Response) -> Any:
@@ -100,14 +104,19 @@ class Cliente:
             raise _Incerto
         raise ErroSistema(f"{metodo} {caminho} respondeu {status}: {_corpo(resposta)}")
 
-    async def _repetir(self, descricao: str, passo: Callable[[int], Awaitable[Any]]) -> Any:
-        for tentativa in range(1, MAX_TENTATIVAS + 1):
+    async def _repetir(
+        self, descricao: str, passo: Callable[[int], Awaitable[Any]], *, sem_limite: bool = False
+    ) -> Any:
+        """Repete enquanto o resultado é incerto; sem_limite insiste até confirmar."""
+        tentativa = 0
+        while True:
+            tentativa += 1
             try:
                 return await passo(tentativa)
             except _Incerto:
-                if tentativa < MAX_TENTATIVAS:
-                    await asyncio.sleep(_espera(tentativa))
-        raise ErroSistema(f"{descricao}: {MAX_TENTATIVAS} tentativas sem confirmação")
+                if not sem_limite and tentativa >= MAX_TENTATIVAS:
+                    raise ErroSistema(f"{descricao}: {MAX_TENTATIVAS} tentativas sem confirmação") from None
+                await asyncio.sleep(_espera(tentativa))
 
     # Consultas: o que a pessoa tem hoje, filtrado pelo e-mail exato
 
@@ -138,6 +147,9 @@ class Cliente:
             elif sistema == "github":
                 await self._chamar("github", "PUT", f"/github/times/{recurso}/membros/{email}", tentativa, {200})
             elif sistema == "chat":
+                # O GET vem antes de cada POST: a pessoa pode já estar no canal por outro pedido.
+                if await self._tem_chat(recurso, email, tentativa):
+                    return
                 chave = f"{self.pedido_id}:{recurso}:{email}"
                 await self._chamar(
                     "chat",
@@ -195,7 +207,7 @@ class Cliente:
             if await consultar(tentativa):
                 raise _Incerto
 
-        await self._repetir(f"revogar {sistema} {recurso} de {email}", passo)
+        await self._repetir(f"revogar {sistema} {recurso} de {email}", passo, sem_limite=True)
         return [{"sistema": sistema, "recurso": recurso}] if estava else []
 
     async def _revogar_nuvem(self, email: str) -> list[dict[str, str]]:
@@ -211,5 +223,5 @@ class Cliente:
             if await self._papeis_nuvem(email, tentativa):
                 raise _Incerto
 
-        await self._repetir(f"revogar nuvem de {email}", passo)
+        await self._repetir(f"revogar nuvem de {email}", passo, sem_limite=True)
         return list(sairam.values())
